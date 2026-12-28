@@ -1,0 +1,18 @@
+# GoFrame CLI 工程配置（gf build / gf run 等使用）
+# 用法：在项目根目录执行 `gf build`
+# 产物：./bin/{system}_{arch}/gatherSearch(.exe)
+gfcli:
+  build:
+    name: "gatherSearch"
+    # 仅编译 64 位架构
+    arch: "amd64,arm64"
+    # Windows / Linux / macOS 三个平台依次与上面的架构组合，共 6 个产物
+    system: "windows,linux,darwin"
+    # 关闭 CGO，保证交叉编译无需目标平台工具链（本项目为纯 Go 依赖）
+    cgo: 0
+    # 产物输出目录
+    path: "./bin"
+    # 额外传递给 go build 的参数：去除本机路径信息
+    extra: "-trimpath"
+    # 任一平台编译失败立即中断，避免产物不全却无感知
+    exitWhenError: true

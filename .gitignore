@@ -1,0 +1,40 @@
+# 编译产物
+/bin/
+gatherSearch
+gatherSearch-*
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 测试 / 覆盖率
+*.test
+*.out
+coverage.txt
+
+# 本地敏感配置（含各平台 API Key），模板见 manifest/config/config.yaml
+/config.yaml
+/config.local.yaml
+
+# 搜索结果输出
+results/
+*.xlsx
+
+# 待查询目标输入文件
+file.txt
+ip.txt
+
+# 编辑器 / IDE
+.idea/
+.openidea/
+.vscode/
+*.swp
+.DS_Store
+
+# 工具数据目录
+.codebuddy/
+.workbuddy/
+
+# 备份文件
+*.bak

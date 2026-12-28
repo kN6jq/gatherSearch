@@ -1,0 +1,28 @@
+# gatherSearch 配置文件模板
+# 优先级：当前目录/config.yaml > 可执行文件目录/config.yaml > manifest/config/config.yaml
+# 本地使用时建议复制为项目根目录的 config.yaml（已被 .gitignore 忽略）并填写真实 API Key。
+module:
+  fofa:
+    url: https://fofa.info/api/v1/search/all
+    email: your-email@example.com
+    token: your-fofa-token
+    all: false
+    size: 500
+    batchSize: 5
+    # 查询时间范围: last_week(最近一周) / last_month(最近一个月) / half_year(最近半年) / last_year(最近一年) / all(全部)
+    timeRange: half_year
+  hunter:
+    url: https://hunter.qianxin.com/openApi/search
+    key: your-hunter-key
+    all: false
+    size: 300
+    batchSize: 5
+    isWeb: 3
+    timeRange: year
+  shodan:
+    url: https://api.shodan.io/
+    key: your-shodan-key
+  zone:
+    url: https://0.zone/api/data/
+    key: your-zone-key
+    size: 10000
