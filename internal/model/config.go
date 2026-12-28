@@ -6,7 +6,7 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 )
 
-// Config 对应配置文件顶层结构（config.yaml / manifest/config/config.yaml）。
+// Config 对应配置文件顶层结构（可执行文件同目录的 config.yaml）。
 type Config struct {
 	Module ModuleConfig `json:"module"`
 }
@@ -22,7 +22,6 @@ type ModuleConfig struct {
 // FofaConfig FOFA 平台配置。
 type FofaConfig struct {
 	URL       string `json:"url"`
-	Email     string `json:"email"`
 	Token     string `json:"token"`
 	All       bool   `json:"all"`
 	Size      int    `json:"size"`

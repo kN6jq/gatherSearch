@@ -3,9 +3,11 @@ package shodandb
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
 	"github.com/kN6jq/gatherSearch/internal/service/iploc"
 	"github.com/kN6jq/gatherSearch/internal/service/output"
@@ -16,17 +18,26 @@ const apiBaseURL = "https://internetdb.shodan.io/"
 
 // Service Shodan InternetDB 查询服务。
 type Service struct {
-	out *output.Service
+	out     *output.Service
+	baseURL string
 }
 
 // New 创建 Shodan InternetDB 查询服务。
 func New(out *output.Service) *Service {
-	return &Service{out: out}
+	return &Service{out: out, baseURL: apiBaseURL}
+}
+
+func (s *Service) buildURL(ip string) string {
+	base := s.baseURL
+	if base == "" {
+		base = apiBaseURL
+	}
+	return gstr.TrimRight(base, "/") + "/" + ip
 }
 
 // Search 查询单个 IP 的开放端口与主机名并写入结果。
 func (s *Service) Search(ctx context.Context, ip string, filename string) error {
-	reqURL := apiBaseURL + ip
+	reqURL := s.buildURL(ip)
 	g.Log().Infof(ctx, "正在请求ShodanDB API: %s", reqURL)
 
 	var results struct {
@@ -37,6 +48,10 @@ func (s *Service) Search(ctx context.Context, ip string, filename string) error 
 	resp, err := httpclient.Get(ctx, reqURL, &results)
 	if err != nil {
 		return gerror.Wrap(err, "ShodanDB 请求失败")
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		g.Log().Infof(ctx, "未找到IP %s 的相关数据", ip)
+		return nil
 	}
 	if resp.StatusCode != 200 {
 		return gerror.Newf("ShodanDB API 请求失败: HTTP %d", resp.StatusCode)

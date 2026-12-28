@@ -96,7 +96,7 @@ func (s *Service) Finalize(ctx context.Context, xlsxFilename string) {
 	s.CloseJSONFile(xlsxFilename)
 
 	if !gfile.Exists(jsonFilename) {
-		g.Log().Warning(ctx, "未找到JSON结果文件，跳过转换")
+		g.Log().Info(ctx, "本次查询没有产生结果，未生成 XLSX 文件")
 		return
 	}
 

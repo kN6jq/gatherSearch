@@ -16,7 +16,7 @@ type FofaResponse struct {
 // HunterResponse Hunter API 响应。
 type HunterResponse struct {
 	Code    int                `json:"code"`
-	Message string             `json:"msg"`
+	Message string             `json:"message"`
 	Data    HunterResponseData `json:"data"`
 }
 
@@ -30,14 +30,15 @@ type HunterResponseData struct {
 }
 
 // HunterItem Hunter 资产条目。
+// port/status_code 在不同版本接口中可能为数字或字符串，统一用 any 接收后转字符串。
 type HunterItem struct {
 	Domain     string `json:"domain"`
 	URL        string `json:"url"`
 	IP         string `json:"ip"`
-	Port       int    `json:"port"`
+	Port       any    `json:"port"`
 	WebTitle   string `json:"web_title"`
 	Protocol   string `json:"protocol"`
-	StatusCode int    `json:"status_code"`
+	StatusCode any    `json:"status_code"`
 }
 
 // ShodanDNSResponse Shodan DNS 接口响应。
@@ -59,6 +60,37 @@ type DataItem struct {
 	LastSeen  string   `json:"last_seen"`
 }
 
+// ShodanHostResponse Shodan 主机查询接口（/shodan/host/{ip}）响应。
+type ShodanHostResponse struct {
+	IP          string             `json:"ip_str"`
+	Hostnames   []string           `json:"hostnames"`
+	Domains     []string           `json:"domains"`
+	Ports       []int              `json:"ports"`
+	CountryName string             `json:"country_name"`
+	City        string             `json:"city"`
+	Org         string             `json:"org"`
+	OS          string             `json:"os"`
+	Data        []ShodanHostBanner `json:"data"`
+}
+
+// ShodanHostBanner Shodan 主机查询中的单个服务 Banner。
+type ShodanHostBanner struct {
+	Port      int         `json:"port"`
+	Transport string      `json:"transport"`
+	Product   string      `json:"product"`
+	Title     string      `json:"title"`
+	HTTP      *ShodanHTTP `json:"http"`
+	Hostnames []string    `json:"hostnames"`
+	Domains   []string    `json:"domains"`
+}
+
+// ShodanHTTP Shodan 服务 Banner 中的 HTTP 信息。
+type ShodanHTTP struct {
+	Title  string `json:"title"`
+	Host   string `json:"host"`
+	Status any    `json:"status"`
+}
+
 // ShodanDBResponse Shodan InternetDB 响应。
 type ShodanDBResponse struct {
 	Cpes      []string      `json:"cpes"`
@@ -69,34 +101,43 @@ type ShodanDBResponse struct {
 	Vulns     []string      `json:"vulns"`
 }
 
+// ZoneRequest 0.zone 查询请求体（POST JSON）。
+type ZoneRequest struct {
+	Query     string `json:"query"`
+	QueryType string `json:"query_type"`
+	Page      int    `json:"page"`
+	Pagesize  int    `json:"pagesize"`
+	ZoneKeyID string `json:"zone_key_id"`
+}
+
 // ZoneSiteResponse 0.zone 企业资产查询响应。
 type ZoneSiteResponse struct {
 	Code     int            `json:"code"`
 	Message  string         `json:"message"`
-	Sort     string         `json:"sort"`
+	Sort     any            `json:"sort"`
 	Page     int            `json:"page"`
 	Pagesize int            `json:"pagesize"`
-	Total    string         `json:"total"`
+	Total    any            `json:"total"`
 	Data     []ZoneSiteData `json:"data"`
 }
 
-// ZoneSiteData 0.zone 站点数据。
+// ZoneSiteData 0.zone 站点数据（port/status_code 可能为数字或字符串）。
 type ZoneSiteData struct {
 	Url         string `json:"url"`
 	Title       string `json:"title"`
-	Status_code string `json:"status_code"`
+	Status_code any    `json:"status_code"`
 	Ip          string `json:"ip"`
-	Port        string `json:"port"`
+	Port        any    `json:"port"`
 }
 
 // ZoneDomainResponse 0.zone 域名查询响应。
 type ZoneDomainResponse struct {
 	Code     int              `json:"code"`
 	Message  string           `json:"message"`
-	Sort     string           `json:"sort"`
+	Sort     any              `json:"sort"`
 	Page     int              `json:"page"`
 	Pagesize int              `json:"pagesize"`
-	Total    string           `json:"total"`
+	Total    any              `json:"total"`
 	Data     []ZoneDomainData `json:"data"`
 }
 

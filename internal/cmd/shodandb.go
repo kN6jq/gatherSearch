@@ -4,10 +4,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/gogf/gf/v2/text/gstr"
-	"github.com/kN6jq/gatherSearch/internal/service/config"
+	"github.com/kN6jq/gatherSearch/internal/service/iploc"
 	"github.com/kN6jq/gatherSearch/internal/service/output"
 	"github.com/kN6jq/gatherSearch/internal/service/shodandb"
 )
@@ -24,51 +25,68 @@ var shodandbCmd = &gcmd.Command{
 }
 
 func runShodandb(ctx context.Context, parser *gcmd.Parser) error {
-	if _, err := config.Get(ctx); err != nil {
-		return err
+	ip, file := opt(parser, "ip"), opt(parser, "file")
+	if ip == "" && file == "" {
+		gcmd.CommandFromCtx(ctx).Print()
+		return nil
 	}
+	iploc.Init(ctx)
 
 	out := output.New()
 	svc := shodandb.New(out)
 	outputFile := createOutputFile("shodandb")
 	defer out.Finalize(ctx, outputFile)
 
-	ip, file := opt(parser, "ip"), opt(parser, "file")
 	switch {
 	case ip != "":
-		ipList := []string{ip}
-		if gstr.Contains(ip, "/") {
-			var err error
-			ipList, err = generateIPList(ip)
-			if err != nil {
-				return err
-			}
-			g.Log().Infof(ctx, "CIDR 范围包含 %d 个IP", len(ipList))
+		ipList, err := expandIPOrCIDR(ctx, ip)
+		if err != nil {
+			return err
 		}
-		for _, singleIP := range ipList {
-			if err := svc.Search(ctx, singleIP, outputFile); err != nil {
-				g.Log().Errorf(ctx, "查询 %s 失败: %v", singleIP, err)
-			}
-			time.Sleep(3 * time.Second)
-		}
+		searchShodanDB(ctx, svc, outputFile, ipList)
 		return nil
-	case file != "":
+	default:
 		lines, err := readFileLines(file)
 		if err != nil {
 			return err
 		}
+		var ipList []string
 		for _, line := range lines {
-			if !isIP(line) {
+			expanded, err := expandIPOrCIDR(ctx, line)
+			if err != nil {
+				g.Log().Warningf(ctx, "跳过无法解析的条目: %v", err)
 				continue
 			}
-			if err := svc.Search(ctx, line, outputFile); err != nil {
-				g.Log().Errorf(ctx, "查询 %s 失败: %v", line, err)
-			}
+			ipList = append(ipList, expanded...)
+		}
+		searchShodanDB(ctx, svc, outputFile, ipList)
+		return nil
+	}
+}
+
+// expandIPOrCIDR 将单个 IP 或 CIDR 展开为 IP 列表。
+func expandIPOrCIDR(ctx context.Context, value string) ([]string, error) {
+	if gstr.Contains(value, "/") {
+		ipList, err := generateIPList(value)
+		if err != nil {
+			return nil, err
+		}
+		g.Log().Infof(ctx, "CIDR %s 包含 %d 个IP", value, len(ipList))
+		return ipList, nil
+	}
+	if !isIP(value) {
+		return nil, gerror.Newf("不是合法 IP 或 CIDR: %s", value)
+	}
+	return []string{value}, nil
+}
+
+func searchShodanDB(ctx context.Context, svc *shodandb.Service, outputFile string, ipList []string) {
+	for i, singleIP := range ipList {
+		if err := svc.Search(ctx, singleIP, outputFile); err != nil {
+			g.Log().Errorf(ctx, "查询 %s 失败: %v", singleIP, err)
+		}
+		if i < len(ipList)-1 {
 			time.Sleep(3 * time.Second)
 		}
-		return nil
-	default:
-		gcmd.CommandFromCtx(ctx).Print()
-		return nil
 	}
 }

@@ -39,13 +39,19 @@ func (f *FileData) InitIPData() error {
 	if !gfile.Exists(f.FilePath) {
 		return gerror.Newf("IP数据库文件不存在: %s", f.FilePath)
 	}
+	return f.InitIPDataBytes(gfile.GetBytes(f.FilePath), f.FilePath)
+}
 
-	tmpData := gfile.GetBytes(f.FilePath)
-	if len(tmpData) < 8 {
-		return gerror.Newf("IP数据库文件格式错误: %s", f.FilePath)
+// InitIPDataBytes 从内存字节加载 IP 库数据，source 仅用于错误信息与标识来源。
+func (f *FileData) InitIPDataBytes(data []byte, source string) error {
+	if len(data) < 8 {
+		return gerror.Newf("IP数据库文件格式错误: %s", source)
 	}
 
-	f.Data = tmpData
+	f.Data = data
+	if f.FilePath == "" {
+		f.FilePath = source
+	}
 
 	buf := f.Data[0:8]
 	start := binary.LittleEndian.Uint32(buf[:4])
@@ -91,8 +97,11 @@ func (q *QQwry) Find(ip string) Result {
 	if gstr.Count(ip, ".") != 3 {
 		return res
 	}
-
-	offset := q.searchIndex(binary.BigEndian.Uint32(net.ParseIP(ip).To4()))
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() == nil {
+		return res
+	}
+	offset := q.searchIndex(binary.BigEndian.Uint32(parsed.To4()))
 	if offset <= 0 {
 		return res
 	}
@@ -131,6 +140,9 @@ func (q *QQwry) Find(ip string) Result {
 
 func (q *QQwry) readMode(offset uint32) byte {
 	mode := q.ReadData(1, int64(offset))
+	if len(mode) < 1 {
+		return 0
+	}
 	return mode[0]
 }
 
@@ -149,10 +161,9 @@ func (q *QQwry) readArea(offset uint32) []byte {
 func (q *QQwry) readString(offset uint32) []byte {
 	q.SetOffset(int64(offset))
 	data := make([]byte, 0, 30)
-	buf := make([]byte, 1)
 	for {
-		buf = q.ReadData(1)
-		if buf[0] == 0 {
+		buf := q.ReadData(1)
+		if len(buf) == 0 || buf[0] == 0 {
 			break
 		}
 		data = append(data, buf[0])
@@ -162,6 +173,9 @@ func (q *QQwry) readString(offset uint32) []byte {
 
 func (q *QQwry) readUInt24() uint32 {
 	buf := q.ReadData(3)
+	if len(buf) < 3 {
+		return 0
+	}
 	return uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16
 }
 
@@ -188,7 +202,15 @@ func (q *QQwry) searchIndex(ip uint32) uint32 {
 			return uint32(buf[4]) | uint32(buf[5])<<8 | uint32(buf[6])<<16
 		}
 		if end-start == IndexLen {
-			// 区间缩到一个索引项：返回最后一条记录的偏移
+			// 区间只剩两条相邻索引，mid 即 end 项：
+			// end 项起始 IP 大于目标时，目标落在 start 项区间内，应返回 start 项偏移。
+			if _ip > ip {
+				startBuf := q.ReadData(IndexLen, int64(start))
+				if len(startBuf) < IndexLen {
+					return 0
+				}
+				return uint32(startBuf[4]) | uint32(startBuf[5])<<8 | uint32(startBuf[6])<<16
+			}
 			return uint32(buf[4]) | uint32(buf[5])<<8 | uint32(buf[6])<<16
 		}
 		if _ip > ip {

@@ -25,6 +25,9 @@ results/
 file.txt
 ip.txt
 
+# 运行日志
+*.log
+
 # 编辑器 / IDE
 .idea/
 .openidea/

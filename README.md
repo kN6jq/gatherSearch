@@ -7,11 +7,13 @@
 ## 功能特性
 
 - 五个子命令：`fofa`、`hunter`、`shodan`、`shodandb`、`zone`
-- 支持域名 / IP / CIDR / 批量文件（自动区分 IP 与域名）/ 自定义语法（`-c`）
-- FOFA、Hunter 支持按配置限制数量或获取全部结果并自动翻页，内置限流与有限次重试
+- 支持域名 / IP / CIDR / 批量文件（自动区分 IP 与域名，`shodandb` 文件同样支持 CIDR）/ 自定义语法（`-c`）
+- FOFA、Hunter、Shodan DNS、0.zone 均支持自动翻页；FOFA、Hunter 内置限流与有限次重试
 - FOFA 支持按 `timeRange` 自动追加时间过滤；Hunter 自动携带起止时间
-- 查询过程实时写入 JSONL，结束后自动转为 XLSX 并删除中间文件
-- 内置 `qqwry.dat`，输出「国家 / 区域」两列
+- Shodan DNS 仅输出 `A` 记录并按 `more` 翻页；Shodan 请求失败不会泄露 API Key（日志与错误信息均脱敏）
+- 查询前校验平台 Key 与 API 地址，使用默认模板占位符或非法 URL 会直接报错退出（退出码非 0）
+- 查询过程实时写入 JSONL，结束后自动转为 XLSX 并删除中间文件；无结果时不生成空文件
+- 支持离线 IP 归属地：从可执行文件同目录加载 `qqwry.dat` 输出「国家 / 区域」两列，缺失时提示并跳过
 - 日志输出到 stderr，stdout 仅保留表格数据，方便管道组合（如 `| httpx --title --status-code`）
 
 ## 环境要求
@@ -51,23 +53,13 @@ gf build
 
 ## 配置
 
-配置模板位于 `manifest/config/config.yaml`，首次运行会自动加载。程序按以下优先级查找配置：
-
-1. 当前工作目录 `config.yaml`（推荐：复制模板后填写真实 Key，已被 `.gitignore` 忽略）
-2. 可执行文件所在目录 `config.yaml`
-3. 上述两个目录下的 `manifest/config/config.yaml`
-
-```bash
-cp manifest/config/config.yaml config.yaml
-```
-
-若完全找不到配置文件，会在当前目录自动生成一份默认 `config.yaml`。
+配置文件固定为可执行文件同目录的 `config.yaml`。程序每次启动都会检查该文件，不存在时自动在同目录生成一份默认 `config.yaml`（无参数启动也会生成），不会读取工作目录或 `manifest/config/` 下的配置。
 
 配置项说明（均位于 `module` 下）：
 
 | 配置项 | 说明 |
 | --- | --- |
-| `fofa.email` / `fofa.token` | FOFA 邮箱与 API Key |
+| `fofa.token` | FOFA API Key |
 | `fofa.all` | `true` 获取全部结果，`false` 按 `size` 截断 |
 | `fofa.size` | `all: false` 时最大获取条数 |
 | `fofa.batchSize` | 文件批量查询时每个查询合并的 IP 数量 |
@@ -76,12 +68,19 @@ cp manifest/config/config.yaml config.yaml
 | `hunter.all` / `hunter.size` | 同上 |
 | `hunter.isWeb` | Hunter `is_web` 参数（3 为全部） |
 | `hunter.timeRange` | `month` / `half_year` / `year` |
-| `shodan.key` | Shodan API Key（`shodandb` 使用公开的 InternetDB，无需 Key） |
-| `zone.key` / `zone.size` | 0.zone API Key 与单次返回数量 |
+| `shodan.key` | Shodan API Key（`shodandb` 使用公开的 InternetDB，无需 Key）；IP 查询走 `/shodan/host/{ip}`，会消耗 Shodan 查询额度 |
+| `zone.key` / `zone.size` | 0.zone API Key 与单页数量（接口上限 100，超出按 100 请求；程序按 `total` 自动翻页） |
+
+> 占位符 Key（如 `your-fofa-token`）、空 Key 或非法的 `url` 会在发起请求前被拦截并提示；`shodandb` 使用公开接口，不读取配置也不要求 Key。
 
 ### IP 归属地
 
-仓库内置纯真 IP 数据库 `resource/qqwry.dat`。程序启动时依次在当前工作目录、可执行文件所在目录及其 `resource/` 子目录中查找 `qqwry.dat`；若全部缺失，则「国家 / 区域」两列为空，其余功能不受影响。更新 IP 库时直接替换该文件即可。
+程序启动子命令时仅检查可执行文件同目录下的 `qqwry.dat`（每次运行只检查并提示一次）：
+
+- 同目录存在 `qqwry.dat`：加载并输出「国家 / 区域」两列
+- 同目录不存在：日志提示未找到文件并给出下载地址，「国家 / 区域」两列为空，其余功能不受影响
+
+项目根目录已放置最新的 `qqwry.dat`，构建或部署时需将其复制到可执行文件同目录。纯真官方已于 2024-10 停止发布 dat 格式，目前可从社区每日自动同步镜像更新：<https://github.com/FW27623/qqwry>
 
 ## 使用
 
@@ -98,25 +97,31 @@ gatherSearch hunter -i 1.1.1.1
 gatherSearch hunter -f targets.txt
 gatherSearch hunter -f queries.txt -c
 
-# Shodan（域名 DNS 信息 / 子域）
+# Shodan（域名查 DNS A 记录；IP/CIDR 查主机端口与服务详情）
 gatherSearch shodan -d baidu.com
-gatherSearch shodan -f domains.txt
+gatherSearch shodan -i 1.1.1.1
+gatherSearch shodan -i 192.168.1.0/24
+gatherSearch shodan -f targets.txt      # 每行可为域名、IP 或 CIDR
 
-# Shodan InternetDB（开放端口，无需 Key）
+# Shodan InternetDB（开放端口，无需 Key；文件每行可写 IP 或 CIDR）
 gatherSearch shodandb -i 1.1.1.1
 gatherSearch shodandb -i 192.168.1.0/24
 gatherSearch shodandb -f ips.txt
 gatherSearch shodandb -i 192.168.1.0/24 | httpx --title --status-code
 
-# 0.zone
+# 0.zone（按返回总数自动翻页）
 gatherSearch zone -n 某某科技             # 按企业名搜索资产
 gatherSearch zone -d baidu.com           # 按域名搜索
 ```
 
 > 提示：
+> - CIDR 展开规则：`/31`、`/32`（IPv6 为 `/127`、`/128`）保留全部地址；其余网段去掉网络地址与广播地址，仅查询主机地址。
 > - IP 批量查询通过 `batchSize` 决定每条语句合并多少个 `ip="..."`；Hunter 单条语句最多 5 个拼接，注意积分消耗。
-> - 结果保存在 `results/<平台>_results_<时间戳>.xlsx`，共 8 列：域名、URL、标题、IP、端口、状态码、国家、区域；终端表格输出与 XLSX 列一致。
-> - 每个子命令支持 `-h/--help` 查看参数，`gatherSearch -v` 查看版本。
+> - 结果保存在 `results/<平台>_results_<时间戳>.xlsx`，共 8 列：域名、URL、标题、IP、端口、状态码、国家、区域；终端表格输出与 XLSX 列一致。无结果时不生成 XLSX。
+> - 命令失败时退出码非 0，可直接用于脚本判断；每个子命令支持 `-h/--help` 查看参数，`gatherSearch -v` 查看版本。
+> - 单个 HTTP 请求超时时间为 20 秒（覆盖连接、等待响应与读取响应体）。
+> - 请求节流：同一主机两次请求最小间隔 1 秒（并发调用同样按间隔排队）；FOFA/Hunter 翻页间隔 3 秒、Shodan/0.zone 翻页间隔 1 秒、ShodanDB 每个 IP 间隔 3 秒；收到 HTTP 429/503 时按 `Retry-After` 冷却（缺省 10 秒，上限 120 秒）。
+> - 发布时请将项目根目录的 `qqwry.dat` 与可执行文件放在同一目录，否则不输出国家/区域。
 
 ## 项目结构
 
@@ -127,9 +132,8 @@ gatherSearch
 ├── hack
 │   └── config.yaml             GoFrame CLI 工程配置（gf build 交叉编译目标）
 ├── manifest
-│   └── config/config.yaml      默认配置模板
-├── resource
-│   └── qqwry.dat               内置纯真 IP 库
+│   └── config/config.yaml      默认配置模板（仅作参考，程序不读取）
+├── qqwry.dat                   纯真 IP 库（运行时需复制到可执行文件同目录）
 ├── internal
 │   ├── cmd                     命令行定义（gcmd）：根命令与 fofa/hunter/shodan/shodandb/zone
 │   ├── consts                  常量与输出列定义
@@ -138,13 +142,13 @@ gatherSearch
 │       ├── config              配置查找与加载（gcfg）
 │       ├── fofa                FOFA 搜索
 │       ├── hunter              Hunter 搜索
-│       ├── shodan              Shodan DNS 查询
+│       ├── shodan              Shodan 查询（域名 DNS / IP 主机信息）
 │       ├── shodandb            Shodan InternetDB 查询
 │       ├── zone                0.zone 查询
 │       ├── iploc               IP 归属地查询
 │       └── output              表格打印、JSONL 落盘、XLSX 导出
 └── utility
-    ├── httpclient              gclient 封装（超时、随机 UA、JSON 解析）
+    ├── httpclient              gclient 封装（超时、随机 UA、JSON 解析、按主机限速）
     └── qqwry                   纯真 IP 库解析
 ```
 
@@ -156,6 +160,7 @@ gatherSearch
 go run . --help          # 直接运行
 gf run main.go           # 使用 GoFrame CLI 热编译运行
 go vet ./...             # 静态检查
+go test ./...            # 单元测试与本地 stub 回归测试
 ```
 
 ## 免责声明

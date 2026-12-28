@@ -9,6 +9,7 @@ import (
 	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/kN6jq/gatherSearch/internal/service/config"
 	"github.com/kN6jq/gatherSearch/internal/service/hunter"
+	"github.com/kN6jq/gatherSearch/internal/service/iploc"
 	"github.com/kN6jq/gatherSearch/internal/service/output"
 )
 
@@ -30,23 +31,32 @@ func runHunter(ctx context.Context, parser *gcmd.Parser) error {
 	if err != nil {
 		return err
 	}
+	iploc.Init(ctx)
+
+	domain, ip, file, custom := opt(parser, "domain"), opt(parser, "ip"), opt(parser, "file"), orphanBool(parser, "custom")
+	if domain == "" && ip == "" && file == "" {
+		gcmd.CommandFromCtx(ctx).Print()
+		return nil
+	}
+	if err := config.ValidateKey("Hunter", cfg.Module.Hunter.Key); err != nil {
+		return err
+	}
+	if err := config.ValidateURL("Hunter", cfg.Module.Hunter.URL); err != nil {
+		return err
+	}
 
 	out := output.New()
 	svc := hunter.New(&cfg.Module.Hunter, out)
 	outputFile := createOutputFile("hunter")
 	defer out.Finalize(ctx, outputFile)
 
-	domain, ip, file, custom := opt(parser, "domain"), opt(parser, "ip"), opt(parser, "file"), orphanBool(parser, "custom")
 	switch {
 	case domain != "":
 		return svc.Search(ctx, fmt.Sprintf(`domain.suffix="%s"`, domain), outputFile)
 	case ip != "":
 		return svc.Search(ctx, fmt.Sprintf(`ip="%s"`, ip), outputFile)
-	case file != "":
-		runHunterWithFile(ctx, svc, outputFile, file, custom)
-		return nil
 	default:
-		gcmd.CommandFromCtx(ctx).Print()
+		runHunterWithFile(ctx, svc, outputFile, file, custom)
 		return nil
 	}
 }
@@ -60,12 +70,14 @@ func runHunterWithFile(ctx context.Context, svc *hunter.Service, outputFile, fil
 
 	if custom {
 		g.Log().Info(ctx, "使用自定义搜索语法,请确保文件中每行都是搜索语法")
-		for _, line := range lines {
+		for i, line := range lines {
 			g.Log().Info(ctx, "正在搜索自定义语法: ", line)
 			if err := svc.Search(ctx, line, outputFile); err != nil {
 				g.Log().Errorf(ctx, "搜索失败: %v", err)
 			}
-			time.Sleep(3 * time.Second)
+			if i < len(lines)-1 {
+				time.Sleep(3 * time.Second)
+			}
 		}
 		return
 	}

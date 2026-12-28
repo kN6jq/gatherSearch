@@ -16,38 +16,35 @@ var (
 	once      sync.Once
 	dataReady bool
 	initErr   error
+	// selfDir 返回可执行文件所在目录，测试中可覆盖。
+	selfDir = gfile.SelfDir
 )
 
-// candidatePaths 按优先级返回 qqwry.dat 的候选路径：
-// 当前工作目录 → 可执行文件目录 → 两者的 resource 子目录。
-func candidatePaths() []string {
-	var paths []string
-	add := func(dir string) {
-		paths = append(paths,
-			gfile.Join(dir, consts.QQwryFileName),
-			gfile.Join(dir, "resource", consts.QQwryFileName),
-		)
-	}
-	add(gfile.Pwd())
-	add(gfile.SelfDir())
-	return paths
+// qqwryPath 返回 IP 库路径：仅认可执行文件同目录下的 qqwry.dat。
+func qqwryPath() string {
+	return gfile.Join(selfDir(), consts.QQwryFileName)
 }
 
 func initQQwry(ctx context.Context) {
-	for _, p := range candidatePaths() {
-		if !gfile.Exists(p) {
-			continue
-		}
-		qqwry.IPData.FilePath = p
-		if err := qqwry.IPData.InitIPData(); err != nil {
-			initErr = err
-			g.Log().Warningf(ctx, "初始化 IP 数据库失败(%s): %v", p, err)
-			return
-		}
-		dataReady = true
+	p := qqwryPath()
+	if !gfile.Exists(p) {
+		g.Log().Warningf(ctx, "未找到 %s（需与可执行文件同目录），不输出国家/区域信息；请前往 https://github.com/FW27623/qqwry 下载 qqwry.dat 放到可执行文件同目录", p)
 		return
 	}
-	g.Log().Warningf(ctx, "未找到 %s，IP 归属地信息将为空", consts.QQwryFileName)
+	qqwry.IPData.FilePath = p
+	if err := qqwry.IPData.InitIPData(); err != nil {
+		initErr = err
+		g.Log().Warningf(ctx, "加载 IP 数据库失败(%s): %v，不输出国家/区域信息", p, err)
+		return
+	}
+	dataReady = true
+	g.Log().Infof(ctx, "已加载 IP 数据库: %s", p)
+}
+
+// Init 在程序启动/子命令执行前加载 IP 数据库，缺失或损坏时提示一次。
+// 多次调用幂等；Query 内部也会调用，兼容直接使用服务层的场景。
+func Init(ctx context.Context) {
+	once.Do(func() { initQQwry(ctx) })
 }
 
 // Query 查询 IP 归属地，返回区域、国家及是否云厂商/数据中心标识。
@@ -57,7 +54,7 @@ func Query(ctx context.Context, ip string) (area string, country string, isCloud
 		return "", "", false
 	}
 
-	once.Do(func() { initQQwry(ctx) })
+	Init(ctx)
 	if initErr != nil || !dataReady {
 		return "", "", false
 	}

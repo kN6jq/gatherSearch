@@ -1,10 +1,9 @@
-# gatherSearch 配置文件模板
-# 优先级：当前目录/config.yaml > 可执行文件目录/config.yaml > manifest/config/config.yaml
-# 本地使用时建议复制为项目根目录的 config.yaml（已被 .gitignore 忽略）并填写真实 API Key。
+# gatherSearch 配置文件模板（仅作参考，程序不读取此文件）
+# 程序只读取「可执行文件同目录」的 config.yaml，缺失时会自动在那里生成默认配置。
+# 可参考本模板修改可执行文件同目录的 config.yaml 并填写真实 API Key。
 module:
   fofa:
     url: https://fofa.info/api/v1/search/all
-    email: your-email@example.com
     token: your-fofa-token
     all: false
     size: 500

@@ -70,12 +70,15 @@ func runBatchSearch(ctx context.Context, queries []string, batchSize int, runner
 	if batchSize <= 0 {
 		batchSize = 1
 	}
-	for _, batch := range splitAndFormatSlice(queries, batchSize) {
+	batches := splitAndFormatSlice(queries, batchSize)
+	for i, batch := range batches {
 		g.Log().Infof(ctx, "正在搜索: %s", batch)
 		if err := runner(batch); err != nil {
 			g.Log().Errorf(ctx, "搜索失败: %v", err)
 		}
-		time.Sleep(batchRequestDelay)
+		if i < len(batches)-1 {
+			time.Sleep(batchRequestDelay)
+		}
 	}
 }
 
@@ -97,18 +100,25 @@ func splitAndFormatSlice(list []string, batchSize int) []string {
 	return searchData
 }
 
-// generateIPList 展开 CIDR 为 IP 列表（不含最后一个广播地址，对齐原有行为）。
+// generateIPList 展开 CIDR 为 IP 列表：/31、/32（IPv6 为 /127、/128）保留全部地址，
+// 其余网段去掉网络地址与广播地址。
 func generateIPList(cidr string) ([]string, error) {
 	ip, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return nil, gerror.Wrapf(err, "CIDR 解析错误: %s", cidr)
 	}
+	ip = ip.Mask(ipNet.Mask)
+	ones, bits := ipNet.Mask.Size()
 	var ips []string
-	for cur := ip.Mask(ipNet.Mask); ipNet.Contains(cur); incIP(cur) {
+	for cur := ip; ipNet.Contains(cur); incIP(cur) {
 		ips = append(ips, cur.String())
 	}
-	if len(ips) > 0 {
-		ips = ips[:len(ips)-1]
+	if bits > 0 && ones <= bits-2 {
+		if len(ips) > 2 {
+			ips = ips[1 : len(ips)-1]
+		} else {
+			ips = nil
+		}
 	}
 	if len(ips) == 0 {
 		return nil, gerror.Newf("CIDR 范围内没有可用 IP: %s", cidr)

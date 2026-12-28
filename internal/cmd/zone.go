@@ -5,6 +5,7 @@ import (
 
 	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/kN6jq/gatherSearch/internal/service/config"
+	"github.com/kN6jq/gatherSearch/internal/service/iploc"
 	"github.com/kN6jq/gatherSearch/internal/service/output"
 	"github.com/kN6jq/gatherSearch/internal/service/zone"
 )
@@ -25,22 +26,31 @@ func runZone(ctx context.Context, parser *gcmd.Parser) error {
 	if err != nil {
 		return err
 	}
+	iploc.Init(ctx)
+
+	name, domain := opt(parser, "name"), opt(parser, "domain")
+	if name == "" && domain == "" {
+		gcmd.CommandFromCtx(ctx).Print()
+		return nil
+	}
+	if err := config.ValidateKey("0.zone", cfg.Module.Zone.Key); err != nil {
+		return err
+	}
+	if err := config.ValidateURL("0.zone", cfg.Module.Zone.URL); err != nil {
+		return err
+	}
 
 	out := output.New()
 	svc := zone.New(&cfg.Module.Zone, out)
 
-	name, domain := opt(parser, "name"), opt(parser, "domain")
 	switch {
 	case name != "":
 		outputFile := createOutputFile("zone_site")
 		defer out.Finalize(ctx, outputFile)
 		return svc.SearchSite(ctx, name, outputFile)
-	case domain != "":
+	default:
 		outputFile := createOutputFile("zone_domain")
 		defer out.Finalize(ctx, outputFile)
 		return svc.SearchDomain(ctx, domain, outputFile)
-	default:
-		gcmd.CommandFromCtx(ctx).Print()
-		return nil
 	}
 }

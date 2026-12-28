@@ -3,12 +3,14 @@ package config
 
 import (
 	"context"
+	"net/url"
 	"sync"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcfg"
 	"github.com/gogf/gf/v2/os/gfile"
+	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/kN6jq/gatherSearch/internal/model"
 )
 
@@ -20,7 +22,6 @@ const (
 const defaultConfigContent = `module:
   fofa:
     url: https://fofa.info/api/v1/search/all
-    email: your-email@example.com
     token: your-fofa-token
     all: false
     size: 1000
@@ -50,6 +51,9 @@ var (
 	err  error
 )
 
+// configDir 返回存放 config.yaml 的目录，默认为可执行文件同目录；测试可覆盖。
+var configDir = gfile.SelfDir
+
 // Get 返回全局配置单例；首次调用时定位、解析配置文件，若完全不存在则生成默认配置。
 func Get(ctx context.Context) (*model.Config, error) {
 	once.Do(func() {
@@ -58,15 +62,54 @@ func Get(ctx context.Context) (*model.Config, error) {
 	return cfg, err
 }
 
+// ValidateKey 校验平台 API Key 是否已填写；空值或默认模板占位符（your-*）视为未配置。
+func ValidateKey(platform, key string) error {
+	k := gstr.Trim(key)
+	if k == "" || gstr.HasPrefix(k, "your-") {
+		return gerror.Newf("%s API Key 未配置，请在 config.yaml 中填写真实 Key", platform)
+	}
+	return nil
+}
+
+// ValidateURL 校验平台 API 地址是否已填写且为合法的 http/https 地址。
+func ValidateURL(platform, rawURL string) error {
+	u, err := url.Parse(gstr.Trim(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return gerror.Newf("%s API 地址无效，请在 config.yaml 中配置完整的 http/https URL", platform)
+	}
+	return nil
+}
+
+// Ensure 确保在可执行文件同目录存在 config.yaml，不存在时生成默认模板。
+// 启动时调用，保证无参数运行也能完成首次配置初始化。
+func Ensure(ctx context.Context) error {
+	_, err := ensureConfigFile(ctx)
+	return err
+}
+
+// configPath 配置文件路径：可执行文件同目录的 config.yaml。
+func configPath() string {
+	return gfile.Join(configDir(), configFileName)
+}
+
+// ensureConfigFile 检查可执行文件同目录的 config.yaml；不存在时生成默认模板，返回最终路径。
+func ensureConfigFile(ctx context.Context) (string, error) {
+	path := configPath()
+	if gfile.Exists(path) {
+		return path, nil
+	}
+	g.Log().Warningf(ctx, "未找到配置文件，正在生成默认配置 %s ...", path)
+	if writeErr := gfile.PutContents(path, defaultConfigContent); writeErr != nil {
+		return "", gerror.Wrap(writeErr, "生成默认配置文件失败")
+	}
+	g.Log().Warning(ctx, "已生成默认配置文件 config.yaml，请填写各平台 API Key 后重新运行")
+	return path, nil
+}
+
 func load(ctx context.Context) (*model.Config, error) {
-	path := findConfigFile()
-	if path == "" {
-		path = gfile.Join(gfile.Pwd(), configFileName)
-		g.Log().Warningf(ctx, "未找到配置文件，正在生成默认配置 %s ...", configFileName)
-		if writeErr := gfile.PutContents(path, defaultConfigContent); writeErr != nil {
-			return nil, gerror.Wrap(writeErr, "生成默认配置文件失败")
-		}
-		g.Log().Warning(ctx, "已生成默认配置文件 config.yaml，请填写各平台 API Key 后重新运行")
+	path, ensureErr := ensureConfigFile(ctx)
+	if ensureErr != nil {
+		return nil, ensureErr
 	}
 
 	adapter, ok := g.Cfg().GetAdapter().(*gcfg.AdapterFile)
@@ -79,31 +122,17 @@ func load(ctx context.Context) (*model.Config, error) {
 	if getErr != nil {
 		return nil, gerror.Wrapf(getErr, "解析配置文件失败: %s", path)
 	}
+	if value == nil || value.IsNil() {
+		return nil, gerror.Newf("配置文件缺少 module 节点: %s", path)
+	}
 
 	c := &model.Config{}
 	if scanErr := value.Scan(&c.Module); scanErr != nil {
 		return nil, gerror.Wrapf(scanErr, "配置文件格式错误: %s", path)
 	}
+	if c.Module == (model.ModuleConfig{}) {
+		return nil, gerror.Newf("配置文件 module 节点为空: %s", path)
+	}
 	g.Log().Infof(ctx, "已加载配置文件: %s", path)
 	return c, nil
-}
-
-// findConfigFile 按优先级查找配置文件：
-// 当前工作目录 → 可执行文件目录 → 两者下的 manifest/config 目录。
-func findConfigFile() string {
-	var candidates []string
-	add := func(dir string) {
-		candidates = append(candidates,
-			gfile.Join(dir, configFileName),
-			gfile.Join(dir, "manifest", "config", configFileName),
-		)
-	}
-	add(gfile.Pwd())
-	add(gfile.SelfDir())
-	for _, p := range candidates {
-		if gfile.Exists(p) {
-			return p
-		}
-	}
-	return ""
 }

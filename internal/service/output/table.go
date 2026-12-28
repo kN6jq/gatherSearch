@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/kN6jq/gatherSearch/internal/consts"
@@ -38,6 +39,7 @@ func (s *Service) PrintTableHeader() {
 func (s *Service) PrintTableRow(domain, url, title, ip, port, statusCode, country, area string) {
 	values := []string{domain, url, title, ip, port, statusCode, country, area}
 	for i := range values {
+		values[i] = sanitizeCell(values[i])
 		if values[i] == "" {
 			values[i] = "-"
 		}
@@ -46,6 +48,16 @@ func (s *Service) PrintTableRow(domain, url, title, ip, port, statusCode, countr
 		fmt.Printf("| %s ", padRight(truncateStr(v, tableWidths[i]), tableWidths[i]))
 	}
 	fmt.Println("|")
+}
+
+// sanitizeCell 清理单元格中的控制字符（换行、制表符等），避免破坏终端表格对齐与管道输出。
+func sanitizeCell(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' || r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // PrintTableFooter 打印表格底边框。

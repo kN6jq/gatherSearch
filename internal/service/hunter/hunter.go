@@ -4,6 +4,7 @@ package hunter
 import (
 	"context"
 	"encoding/base64" // Hunter 要求 URL-safe 无填充 Base64，GoFrame gbase64 暂无对应变体，保留标准库
+	"net/url"
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -39,7 +40,7 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	searchData := base64.RawURLEncoding.EncodeToString([]byte(query))
 
 	var testResults model.HunterResponse
-	resp, err := httpclient.Get(ctx, s.buildRequestURL(searchData, 1, 1), &testResults)
+	resp, err := httpclient.Get(ctx, s.buildRequestURL(searchData, 1, pageSizeSmall), &testResults)
 	if err != nil {
 		return gerror.Wrap(err, "Hunter API 请求失败")
 	}
@@ -73,6 +74,7 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	processedCount := 0
 	pageIndex := 1
 	retryCount := 0
+	var loopErr error
 
 pageLoop:
 	for processedCount < maxResults {
@@ -85,6 +87,7 @@ pageLoop:
 			retryCount++
 			if retryCount >= maxRetries {
 				g.Log().Warningf(ctx, "Hunter API 请求连续失败 %d 次，终止该查询: %v", retryCount, reqErr)
+				loopErr = gerror.Wrapf(reqErr, "Hunter API 请求连续失败 %d 次", retryCount)
 				break pageLoop
 			}
 			g.Log().Warningf(ctx, "Hunter API 请求失败 (重试 %d/%d): %v", retryCount, maxRetries, reqErr)
@@ -94,6 +97,7 @@ pageLoop:
 			retryCount++
 			if retryCount >= maxRetries {
 				g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d，重试 %d 次仍失败，终止该查询", response.StatusCode, retryCount)
+				loopErr = gerror.Newf("Hunter API 请求失败，状态码: %d", response.StatusCode)
 				break pageLoop
 			}
 			g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d (重试 %d/%d)", response.StatusCode, retryCount, maxRetries)
@@ -104,6 +108,7 @@ pageLoop:
 				retryCount++
 				if retryCount >= maxRetries {
 					g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，重试 %d 次仍失败，终止该查询", results.Code, results.Message, retryCount)
+					loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
 					break pageLoop
 				}
 				g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，可能触发限流或权限不足，等待10秒后重试 (%d/%d)...", results.Code, results.Message, retryCount, maxRetries)
@@ -111,6 +116,7 @@ pageLoop:
 				continue
 			}
 			g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
+			loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
 			break pageLoop
 		}
 		retryCount = 0
@@ -158,18 +164,18 @@ pageLoop:
 	}
 
 	s.out.PrintTableFooter()
-	time.Sleep(3 * time.Second)
-	return nil
+	return loopErr
 }
 
 func (s *Service) buildRequestURL(searchData string, page, size int) string {
 	startTime, endTime := s.cfg.GetTimeRange()
-	return s.cfg.URL +
-		"?api-key=" + s.cfg.Key +
-		"&search=" + searchData +
-		"&page=" + gconv.String(page) +
-		"&page_size=" + gconv.String(size) +
-		"&is_web=" + gconv.String(s.cfg.IsWeb) +
-		"&start_time=" + startTime +
-		"&end_time=" + endTime
+	params := url.Values{}
+	params.Set("api-key", s.cfg.Key)
+	params.Set("search", searchData)
+	params.Set("page", gconv.String(page))
+	params.Set("page_size", gconv.String(size))
+	params.Set("is_web", gconv.String(s.cfg.IsWeb))
+	params.Set("start_time", startTime)
+	params.Set("end_time", endTime)
+	return s.cfg.URL + "?" + params.Encode()
 }

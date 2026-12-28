@@ -26,8 +26,8 @@ const (
 	maxRetries   = 5 // 单页最大重试次数，避免无限重试卡死
 )
 
-// timeConditionPattern 用于检测查询语句中是否已自带时间过滤条件。
-var timeConditionPattern = regexp.MustCompile(`(?i)(after|before)\s*=\s*"`)
+// timeConditionPattern 用于检测查询语句中是否已自带时间过滤条件（支持双引号/单引号/无引号）。
+var timeConditionPattern = regexp.MustCompile(`(?i)\b(after|before)\s*=\s*["']?\s*\d`)
 
 // Service FOFA 搜索服务。
 type Service struct {
@@ -47,8 +47,8 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 
 	// FOFA 的 qbase64 参数要求标准 Base64（含 + /），不能用 URL-safe 变体；
 	// 中文查询经 URL-safe 编码会把 "/" 变成 "_"，FOFA 解码后语句损坏导致查不到数据。
-	// 标准 Base64 中的 "+" 在 URL query 中会被解析为空格，因此还需做一次 URL 转义。
-	search := url.QueryEscape(gbase64.EncodeToString([]byte(query)))
+	// 由 buildRequestURL 通过 url.Values 统一完成 query 转义。
+	search := gbase64.EncodeToString([]byte(query))
 
 	testURL := s.buildRequestURL(search, 1, 1)
 	var testResults model.FofaResponse
@@ -78,13 +78,16 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	s.out.PrintTableHeader()
 
 	processedCount := 0
+	skippedCount := 0
 	pageIndex := 1
 	totalPages := (maxResults + pageSize - 1) / pageSize
+	var fetchErr error
 
 	for processedCount < maxResults {
 		results, err := s.fetchPage(ctx, search, pageIndex, totalPages, processedCount, maxResults)
 		if err != nil {
 			g.Log().Warningf(ctx, "%v，终止该查询", err)
+			fetchErr = err
 			break
 		}
 
@@ -92,6 +95,7 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 		for _, item := range results.Results {
 			result, ok := item.([]interface{})
 			if !ok || len(result) < 5 {
+				skippedCount++
 				continue
 			}
 			domain := gconv.String(result[0])
@@ -129,9 +133,11 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	}
 
 	g.Log().Infof(ctx, "查询完成，共处理 %d 条数据", processedCount)
+	if skippedCount > 0 {
+		g.Log().Warningf(ctx, "有 %d 条 FOFA 返回结果格式异常（列数不足 5），已跳过", skippedCount)
+	}
 	s.out.PrintTableFooter()
-	time.Sleep(3 * time.Second)
-	return nil
+	return fetchErr
 }
 
 // fetchPage 拉取单页数据，失败时按 maxRetries 有限重试。
@@ -190,10 +196,12 @@ func (s *Service) applyTimeRange(ctx context.Context, query string) string {
 }
 
 func (s *Service) buildRequestURL(search string, page, size int) string {
-	return s.cfg.URL +
-		"?full=true&fields=domain,host,title,ip,port&full=false" +
-		"&page=" + gconv.String(page) +
-		"&size=" + gconv.String(size) +
-		"&key=" + s.cfg.Token +
-		"&qbase64=" + search
+	params := url.Values{}
+	params.Set("full", "false")
+	params.Set("fields", "domain,host,title,ip,port")
+	params.Set("page", gconv.String(page))
+	params.Set("size", gconv.String(size))
+	params.Set("key", s.cfg.Token)
+	params.Set("qbase64", search)
+	return s.cfg.URL + "?" + params.Encode()
 }
