@@ -3,6 +3,7 @@ package qqwry
 import (
 	"encoding/binary"
 	"net"
+	"strings"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/os/gfile"
@@ -131,11 +132,25 @@ func (q *QQwry) Find(ip string) Result {
 		area = q.readArea(offset + uint32(5+len(country)))
 	}
 
-	enc := simplifiedchinese.GBK.NewDecoder()
-	res.Country, _ = enc.String(string(country))
-	res.Area, _ = enc.String(string(area))
+	res.Country = cleanField(country)
+	res.Area = cleanField(area)
 
 	return res
+}
+
+// cleanField 解码并清理纯真库字段：去除首尾空白与 "CZ88.NET" 等无意义占位符。
+func cleanField(raw []byte) string {
+	decoded, err := simplifiedchinese.GBK.NewDecoder().String(string(raw))
+	if err != nil {
+		decoded = string(raw)
+	}
+	decoded = strings.TrimSpace(decoded)
+	decoded = strings.TrimSpace(strings.ReplaceAll(decoded, "CZ88.NET", ""))
+	switch strings.ToLower(decoded) {
+	case "", "cz88.net", "cz88", "unknown", "n/a", "na", "-":
+		return ""
+	}
+	return decoded
 }
 
 func (q *QQwry) readMode(offset uint32) byte {

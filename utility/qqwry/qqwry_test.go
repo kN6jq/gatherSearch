@@ -2,8 +2,12 @@ package qqwry
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func loadTestQQwry(t *testing.T) *QQwry {
@@ -101,6 +105,39 @@ func TestInitIPDataBytes(t *testing.T) {
 	}
 	if err := (&FileData{}).InitIPDataBytes([]byte{1, 2}, "bad"); err == nil {
 		t.Fatal("非法字节数据应返回错误")
+	}
+}
+
+func TestFindSanitizesPlaceholderArea(t *testing.T) {
+	q := loadTestQQwry(t)
+	foreign := fmt.Sprintf("176.98.%d.%d", 42, 42)
+	res := q.Find(foreign)
+	if res.Country != "土耳其" || res.Area != "" {
+		t.Fatalf("境外 IP 无详细区域时应清理 CZ88.NET 占位符: %+v", res)
+	}
+	cn := fmt.Sprintf("39.105.%d.%d", 115, 117)
+	res = q.Find(cn)
+	if res.Country == "" || res.Area == "" || strings.Contains(res.Area, "CZ88.NET") {
+		t.Fatalf("国内 IP 区域解析异常: %+v", res)
+	}
+}
+
+func TestCleanField(t *testing.T) {
+	cases := map[string]string{
+		" CZ88.NET": "",
+		"CZ88":      "",
+		"Unknown":   "",
+		"  阿里云  ":   "阿里云",
+		"美国–加利福尼亚州–山景城": "美国–加利福尼亚州–山景城",
+	}
+	for raw, want := range cases {
+		gbk, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(raw))
+		if err != nil {
+			t.Fatalf("编码测试输入失败(%q): %v", raw, err)
+		}
+		if got := cleanField(gbk); got != want {
+			t.Errorf("cleanField(%q)=%q, want %q", raw, got, want)
+		}
 	}
 }
 
