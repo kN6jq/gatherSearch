@@ -3,11 +3,18 @@ package fofa
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kN6jq/gatherSearch/internal/model"
+	"github.com/kN6jq/gatherSearch/internal/service/output"
 )
 
 func TestBuildRequestURL(t *testing.T) {
@@ -63,4 +70,86 @@ func TestApplyTimeRange(t *testing.T) {
 	if empty := s.applyTimeRange(ctx, ""); !strings.HasPrefix(empty, `after="`) {
 		t.Errorf("空查询应只返回时间条件: %q", empty)
 	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("创建管道失败: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	defer func() {
+		os.Stdout = old
+		_ = r.Close()
+	}()
+	fn()
+	_ = w.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("读取 stdout 失败: %v", err)
+	}
+	return string(data)
+}
+
+func TestSearchTableHeaderOnlyWithRows(t *testing.T) {
+	oldDelay := requestDelay
+	requestDelay = 0
+	defer func() { requestDelay = oldDelay }()
+
+	t.Run("无结果不输出表头", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"size":0,"results":[]}`))
+		}))
+		defer ts.Close()
+
+		got := captureStdout(t, func() {
+			svc := New(&model.FofaConfig{URL: ts.URL, Token: "secret-key", Size: 10}, output.New())
+			if err := svc.Search(context.Background(), "example.com", filepath.Join(t.TempDir(), "fofa.xlsx")); err != nil {
+				t.Errorf("Search 失败: %v", err)
+			}
+		})
+		if strings.Contains(got, "域名") || strings.Contains(got, "+---") {
+			t.Fatalf("无结果时应不输出表头: %q", got)
+		}
+	})
+
+	t.Run("有结果才输出表头", func(t *testing.T) {
+		ip := fmt.Sprintf("192.0.2.%d", 10)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("size") == "1" {
+				_, _ = w.Write([]byte(`{"size":1,"results":[]}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"size":1,"results":[[%q,%q,%q,%q,"80"]]}`, "example.com", "host.example.com", "Title", ip)
+		}))
+		defer ts.Close()
+
+		filename := filepath.Join(t.TempDir(), "fofa.xlsx")
+		out := output.New()
+		defer out.CloseJSONFile(filename)
+		svc := New(&model.FofaConfig{URL: ts.URL, Token: "secret-key", Size: 10}, out)
+		got := captureStdout(t, func() {
+			if err := svc.Search(context.Background(), "example.com", filename); err != nil {
+				t.Errorf("Search 失败: %v", err)
+			}
+		})
+		if strings.Count(got, "域名") != 1 || countTableBorders(got) != 3 {
+			t.Fatalf("应仅输出一次表头与上下边框: %q", got)
+		}
+		if !strings.Contains(got, "example.com") {
+			t.Fatalf("结果行未输出: %q", got)
+		}
+	})
+}
+
+func countTableBorders(s string) int {
+	n := 0
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(line, "+---") {
+			n++
+		}
+	}
+	return n
 }

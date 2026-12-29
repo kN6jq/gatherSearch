@@ -19,10 +19,12 @@ import (
 const (
 	pageSizeLarge  = 100
 	pageSizeSmall  = 20
-	requestDelay   = 3 * time.Second
 	maxRetries     = 5 // 单页最大重试次数，避免无限重试卡死
 	rateLimitDelay = 10 * time.Second
 )
+
+// requestDelay 每页查询间隔，测试中可置 0。
+var requestDelay = 3 * time.Second
 
 // Service Hunter 搜索服务。
 type Service struct {
@@ -69,12 +71,11 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 		size = pageSizeLarge
 	}
 
-	s.out.PrintTableHeader()
-
 	processedCount := 0
 	pageIndex := 1
 	retryCount := 0
 	var loopErr error
+	headerPrinted := false
 
 pageLoop:
 	for processedCount < maxResults {
@@ -131,6 +132,10 @@ pageLoop:
 			area, country, _ := iploc.Query(ctx, item.IP)
 			statusCode := gconv.String(item.StatusCode)
 
+			if !headerPrinted {
+				s.out.PrintTableHeader()
+				headerPrinted = true
+			}
 			s.out.PrintTableRow(item.Domain, item.URL, item.WebTitle, item.IP, gconv.String(item.Port), statusCode, country, area)
 
 			rows = append(rows, []string{
@@ -163,7 +168,9 @@ pageLoop:
 		pageIndex++
 	}
 
-	s.out.PrintTableFooter()
+	if headerPrinted {
+		s.out.PrintTableFooter()
+	}
 	return loopErr
 }
 

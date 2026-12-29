@@ -21,10 +21,12 @@ import (
 )
 
 const (
-	pageSize     = 100
-	requestDelay = 3 * time.Second
-	maxRetries   = 5 // 单页最大重试次数，避免无限重试卡死
+	pageSize   = 100
+	maxRetries = 5 // 单页最大重试次数，避免无限重试卡死
 )
+
+// requestDelay 每页查询间隔，测试中可置 0。
+var requestDelay = 3 * time.Second
 
 // timeConditionPattern 用于检测查询语句中是否已自带时间过滤条件（支持双引号/单引号/无引号）。
 var timeConditionPattern = regexp.MustCompile(`(?i)\b(after|before)\s*=\s*["']?\s*\d`)
@@ -75,13 +77,12 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 		g.Log().Infof(ctx, "根据配置限制，将只获取 %d 条数据", maxResults)
 	}
 
-	s.out.PrintTableHeader()
-
 	processedCount := 0
 	skippedCount := 0
 	pageIndex := 1
 	totalPages := (maxResults + pageSize - 1) / pageSize
 	var fetchErr error
+	headerPrinted := false
 
 	for processedCount < maxResults {
 		results, err := s.fetchPage(ctx, search, pageIndex, totalPages, processedCount, maxResults)
@@ -106,6 +107,10 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 
 			area, country, _ := iploc.Query(ctx, ip)
 
+			if !headerPrinted {
+				s.out.PrintTableHeader()
+				headerPrinted = true
+			}
 			s.out.PrintTableRow(domain, host, title, ip, port, "", country, area)
 
 			rows = append(rows, []string{domain, host, title, ip, port, "", country, area})
@@ -136,7 +141,9 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	if skippedCount > 0 {
 		g.Log().Warningf(ctx, "有 %d 条 FOFA 返回结果格式异常（列数不足 5），已跳过", skippedCount)
 	}
-	s.out.PrintTableFooter()
+	if headerPrinted {
+		s.out.PrintTableFooter()
+	}
 	return fetchErr
 }
 
