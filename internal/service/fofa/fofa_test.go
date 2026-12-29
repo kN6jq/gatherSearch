@@ -115,12 +115,13 @@ func TestSearchTableHeaderOnlyWithRows(t *testing.T) {
 		}
 	})
 
-	t.Run("有结果才输出表头", func(t *testing.T) {
+	t.Run("有结果才输出表头且首页只请求一次", func(t *testing.T) {
 		ip := fmt.Sprintf("192.0.2.%d", 10)
+		var calls int
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("size") == "1" {
-				_, _ = w.Write([]byte(`{"size":1,"results":[]}`))
-				return
+			calls++
+			if r.URL.Query().Get("size") != "100" {
+				t.Errorf("探针应按 pageSize 请求首页，实际 size=%s", r.URL.Query().Get("size"))
 			}
 			_, _ = fmt.Fprintf(w, `{"size":1,"results":[[%q,%q,%q,%q,"80"]]}`, "example.com", "host.example.com", "Title", ip)
 		}))
@@ -140,6 +141,9 @@ func TestSearchTableHeaderOnlyWithRows(t *testing.T) {
 		}
 		if !strings.Contains(got, "example.com") {
 			t.Fatalf("结果行未输出: %q", got)
+		}
+		if calls != 1 {
+			t.Fatalf("首页数据应复用探针结果，期望 1 次请求，实际 %d 次", calls)
 		}
 	})
 }

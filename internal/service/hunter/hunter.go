@@ -18,7 +18,6 @@ import (
 
 const (
 	pageSizeLarge  = 100
-	pageSizeSmall  = 20
 	maxRetries     = 5 // 单页最大重试次数，避免无限重试卡死
 	rateLimitDelay = 10 * time.Second
 )
@@ -41,8 +40,9 @@ func New(cfg *model.HunterConfig, out *output.Service) *Service {
 func (s *Service) Search(ctx context.Context, query string, filename string) error {
 	searchData := base64.RawURLEncoding.EncodeToString([]byte(query))
 
+	// 探针直接按 pageSizeLarge 拉取第 1 页：同时拿到总数与首页数据，避免重复请求首页。
 	var testResults model.HunterResponse
-	resp, err := httpclient.Get(ctx, s.buildRequestURL(searchData, 1, pageSizeSmall), &testResults)
+	resp, err := httpclient.Get(ctx, s.buildRequestURL(searchData, 1, pageSizeLarge), &testResults)
 	if err != nil {
 		return gerror.Wrap(err, "Hunter API 请求失败")
 	}
@@ -66,59 +66,62 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 		g.Log().Infof(ctx, "根据配置限制，将只获取 %d 条数据", maxResults)
 	}
 
-	size := pageSizeSmall
-	if maxResults > 50 {
-		size = pageSizeLarge
-	}
+	size := pageSizeLarge
 
 	processedCount := 0
 	pageIndex := 1
 	retryCount := 0
 	var loopErr error
 	headerPrinted := false
+	firstPage := &testResults
 
 pageLoop:
 	for processedCount < maxResults {
-		time.Sleep(requestDelay)
-		g.Log().Infof(ctx, "正在请求Hunter API第 %d 页数据", pageIndex)
-
 		var results model.HunterResponse
-		response, reqErr := httpclient.Get(ctx, s.buildRequestURL(searchData, pageIndex, size), &results)
-		if reqErr != nil {
-			retryCount++
-			if retryCount >= maxRetries {
-				g.Log().Warningf(ctx, "Hunter API 请求连续失败 %d 次，终止该查询: %v", retryCount, reqErr)
-				loopErr = gerror.Wrapf(reqErr, "Hunter API 请求连续失败 %d 次", retryCount)
-				break pageLoop
-			}
-			g.Log().Warningf(ctx, "Hunter API 请求失败 (重试 %d/%d): %v", retryCount, maxRetries, reqErr)
-			continue
-		}
-		if response.StatusCode != 200 {
-			retryCount++
-			if retryCount >= maxRetries {
-				g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d，重试 %d 次仍失败，终止该查询", response.StatusCode, retryCount)
-				loopErr = gerror.Newf("Hunter API 请求失败，状态码: %d", response.StatusCode)
-				break pageLoop
-			}
-			g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d (重试 %d/%d)", response.StatusCode, retryCount, maxRetries)
-			continue
-		}
-		if results.Code != 200 {
-			if results.Code == 429 || results.Code == 401 || results.Code == 403 {
+		if pageIndex == 1 && firstPage != nil {
+			results = *firstPage
+			firstPage = nil
+		} else {
+			time.Sleep(requestDelay)
+			g.Log().Infof(ctx, "正在请求Hunter API第 %d 页数据", pageIndex)
+
+			response, reqErr := httpclient.Get(ctx, s.buildRequestURL(searchData, pageIndex, size), &results)
+			if reqErr != nil {
 				retryCount++
 				if retryCount >= maxRetries {
-					g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，重试 %d 次仍失败，终止该查询", results.Code, results.Message, retryCount)
-					loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
+					g.Log().Warningf(ctx, "Hunter API 请求连续失败 %d 次，终止该查询: %v", retryCount, reqErr)
+					loopErr = gerror.Wrapf(reqErr, "Hunter API 请求连续失败 %d 次", retryCount)
 					break pageLoop
 				}
-				g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，可能触发限流或权限不足，等待10秒后重试 (%d/%d)...", results.Code, results.Message, retryCount, maxRetries)
-				time.Sleep(rateLimitDelay)
+				g.Log().Warningf(ctx, "Hunter API 请求失败 (重试 %d/%d): %v", retryCount, maxRetries, reqErr)
 				continue
 			}
-			g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
-			loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
-			break pageLoop
+			if response.StatusCode != 200 {
+				retryCount++
+				if retryCount >= maxRetries {
+					g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d，重试 %d 次仍失败，终止该查询", response.StatusCode, retryCount)
+					loopErr = gerror.Newf("Hunter API 请求失败，状态码: %d", response.StatusCode)
+					break pageLoop
+				}
+				g.Log().Warningf(ctx, "Hunter API 请求失败，状态码: %d (重试 %d/%d)", response.StatusCode, retryCount, maxRetries)
+				continue
+			}
+			if results.Code != 200 {
+				if results.Code == 429 || results.Code == 401 || results.Code == 403 {
+					retryCount++
+					if retryCount >= maxRetries {
+						g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，重试 %d 次仍失败，终止该查询", results.Code, results.Message, retryCount)
+						loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
+						break pageLoop
+					}
+					g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s，可能触发限流或权限不足，等待10秒后重试 (%d/%d)...", results.Code, results.Message, retryCount, maxRetries)
+					time.Sleep(rateLimitDelay)
+					continue
+				}
+				g.Log().Warningf(ctx, "Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
+				loopErr = gerror.Newf("Hunter API 返回业务错误, code=%d, message=%s", results.Code, results.Message)
+				break pageLoop
+			}
 		}
 		retryCount = 0
 

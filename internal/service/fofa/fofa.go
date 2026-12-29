@@ -52,7 +52,8 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	// 由 buildRequestURL 通过 url.Values 统一完成 query 转义。
 	search := gbase64.EncodeToString([]byte(query))
 
-	testURL := s.buildRequestURL(search, 1, 1)
+	// 探针直接按 pageSize 拉取第 1 页：同时拿到总数与首页数据，避免重复请求首页。
+	testURL := s.buildRequestURL(search, 1, pageSize)
 	var testResults model.FofaResponse
 	resp, err := httpclient.Get(ctx, testURL, &testResults)
 	if err != nil {
@@ -83,13 +84,20 @@ func (s *Service) Search(ctx context.Context, query string, filename string) err
 	totalPages := (maxResults + pageSize - 1) / pageSize
 	var fetchErr error
 	headerPrinted := false
+	firstPage := &testResults
 
 	for processedCount < maxResults {
-		results, err := s.fetchPage(ctx, search, pageIndex, totalPages, processedCount, maxResults)
-		if err != nil {
-			g.Log().Warningf(ctx, "%v，终止该查询", err)
-			fetchErr = err
-			break
+		var results *model.FofaResponse
+		if pageIndex == 1 && firstPage != nil {
+			results = firstPage
+			firstPage = nil
+		} else {
+			results, err = s.fetchPage(ctx, search, pageIndex, totalPages, processedCount, maxResults)
+			if err != nil {
+				g.Log().Warningf(ctx, "%v，终止该查询", err)
+				fetchErr = err
+				break
+			}
 		}
 
 		var rows [][]string
